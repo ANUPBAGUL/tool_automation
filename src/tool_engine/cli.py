@@ -250,6 +250,7 @@ async def _run_discover(args: argparse.Namespace) -> int:
         max_depth=args.max_depth,
         max_llm_calls=args.max_llm_calls,
         max_tokens=args.max_tokens,
+        max_visits_per_state=args.max_visits_per_state,
         wall_clock_timeout_s=args.timeout_s,
         per_action_timeout_s=args.per_action_timeout_s,
     )
@@ -684,6 +685,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=20.0,
         help="Per-action/navigation timeout in seconds (default: 20.0).",
+    )
+    p_disc.add_argument(
+        "--max-visits-per-state",
+        type=int,
+        default=3,
+        help="Maximum visits allowed per canonical state (default: 3).",
     )
     p_disc.add_argument(
         "--llm",
