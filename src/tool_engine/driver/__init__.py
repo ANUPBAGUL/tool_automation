@@ -27,6 +27,7 @@ if TYPE_CHECKING:
         PoolStats,
         SessionLease,
         SessionLeasePool,
+        filter_allowlisted_cookies,
         is_tab_url_allowed,
     )
     from tool_engine.driver.session import (
@@ -56,6 +57,7 @@ _POOL_EXPORTS = frozenset(
         "PoolStats",
         "SessionLease",
         "SessionLeasePool",
+        "filter_allowlisted_cookies",
         "is_tab_url_allowed",
     }
 )
@@ -109,6 +111,7 @@ __all__ = [
     "capture_trace_event",
     "classify_action",
     "compute_structural_hash",
+    "filter_allowlisted_cookies",
     "inspect_locator_metadata",
     "install_ssrf_route_guard",
     "is_tab_url_allowed",

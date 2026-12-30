@@ -46,6 +46,7 @@ class TargetConfig(_CliModel):
     auth_mode: Literal["public", "byo_cdp"] = "public"
     cdp_endpoint: str | None = None
     cdp_profile_marker: str | None = None
+    copy_allowlisted_cookies: bool = False
     rate_limit_min_delay_s: float = Field(default=1.0, ge=0.0, le=60.0, allow_inf_nan=False)
     notes: str = ""
 
@@ -171,6 +172,7 @@ async def _run_record(args: argparse.Namespace) -> int:
             cdp_endpoint=cfg.cdp_endpoint,
             profile_marker=cfg.cdp_profile_marker,
             url_policy=cfg.url_policy,
+            copy_allowlisted_cookies=cfg.copy_allowlisted_cookies,
         )
         cdp_provider = ByoBrowserCdpProvider(cdp_cfg)
         async with cdp_provider.acquire() as session:
@@ -244,7 +246,26 @@ def _cmd_compile(args: argparse.Namespace) -> int:
         return 2
 
     app_id = args.app_id or bundles[0].app_id
-    ir_res = diff_bundles(bundles, skill_id=args.skill_id, version=args.version)
+    proposer: object = None
+    llm_choice: str = args.llm or ("gemini" if args.use_gemini else "none")
+    if llm_choice == "gemini":
+        from tool_engine.llm_gemini import GeminiProposalAdapter, load_dotenv_safe
+
+        load_dotenv_safe()
+        proposer = GeminiProposalAdapter()
+    elif llm_choice == "opencode":
+        from tool_engine.llm_gemini import load_dotenv_safe
+        from tool_engine.llm_opencode import OpenCodeProposalAdapter
+
+        load_dotenv_safe()
+        proposer = OpenCodeProposalAdapter()
+
+    ir_res = diff_bundles(
+        bundles,
+        skill_id=args.skill_id,
+        version=args.version,
+        proposer=proposer,  # type: ignore[arg-type]
+    )
     if ir_res.error_code != ErrorCode.OK or ir_res.data is None:
         print(
             _dump_json({"error_code": ir_res.error_code.value, "message": ir_res.message}),
@@ -539,6 +560,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_comp.add_argument("--registry-dir", default="registry", help="Local registry root.")
     p_comp.add_argument("--canary-file", default=None, help="JSON file with >=2 canary_cases.")
     p_comp.add_argument("--promote", action="store_true", help="Run canary gate and promote.")
+    p_comp.add_argument(
+        "--llm",
+        choices=("none", "gemini", "opencode"),
+        default=None,
+        help="Optional offline IR proposer (reads API key from env/.env).",
+    )
+    p_comp.add_argument(
+        "--use-gemini",
+        action="store_true",
+        help="Alias for --llm gemini (reads GEMINI_API_KEY from env/.env).",
+    )
     p_comp.add_argument(
         "--timeout-s", type=float, default=_DEFAULT_TIMEOUT_S, help="Canary timeout."
     )

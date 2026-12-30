@@ -23,6 +23,7 @@ from playwright.async_api import (
     Browser,
     BrowserContext,
     CDPSession,
+    Cookie,
     Page,
     Playwright,
     async_playwright,
@@ -70,6 +71,7 @@ class CdpAttachConfig(_PoolModel):
     url_policy: UrlPolicy
     viewport_width: int = Field(default=1280, ge=320, le=3840)
     viewport_height: int = Field(default=800, ge=240, le=2160)
+    copy_allowlisted_cookies: bool = False
 
     @field_validator("cdp_endpoint")
     @classmethod
@@ -269,6 +271,28 @@ def is_tab_url_allowed(url: str, url_policy: UrlPolicy) -> bool:
     return validate_outbound_url(url, url_policy).error_code == ErrorCode.OK
 
 
+def _cookie_domain_allowed(domain: str, url_policy: UrlPolicy) -> bool:
+    """Return True iff cookie ``domain`` strictly matches ``url_policy.allowed_hosts``."""
+    host = domain.strip().lower().lstrip(".").removesuffix(".")
+    if not host:
+        return False
+    for allowed in url_policy.allowed_hosts:
+        norm_allowed = allowed.strip().lower().removesuffix(".")
+        if host == norm_allowed:
+            return True
+        if url_policy.allow_subdomains and host.endswith("." + norm_allowed):
+            return True
+    return False
+
+
+def filter_allowlisted_cookies(
+    cookies: list[Cookie],
+    url_policy: UrlPolicy,
+) -> list[Cookie]:
+    """Return only cookies whose domain lies strictly inside ``url_policy``."""
+    return [c for c in cookies if _cookie_domain_allowed(str(c.get("domain", "")), url_policy)]
+
+
 class ByoBrowserCdpProvider:
     """Dedicated-profile local Chrome CDP attach provider (never kills user's browser)."""
 
@@ -305,6 +329,12 @@ class ByoBrowserCdpProvider:
                 accept_downloads=False,
             )
             context.set_default_timeout(timeout_ms)
+            if self.config.copy_allowlisted_cookies and browser.contexts:
+                # Copy strictly allowlisted cookies only; never mutate browser.contexts[0].
+                source_cookies = await browser.contexts[0].cookies()
+                scoped = filter_allowlisted_cookies(source_cookies, self.config.url_policy)
+                if scoped:
+                    await context.add_cookies(scoped)  # type: ignore[arg-type]
             await install_ssrf_route_guard(context, self.config.url_policy)
             page = await context.new_page()
             cdp = await context.new_cdp_session(page)

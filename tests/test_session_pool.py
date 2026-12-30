@@ -198,3 +198,25 @@ async def test_session_lease_pool_playwright_parallel_routing_ssrf_and_teardown(
                 assert blocked.error_code == ErrorCode.SCOPE_VIOLATION
         finally:
             await pool.close_all()
+
+
+def test_filter_allowlisted_cookies_strict_domain_matching() -> None:
+    from tool_engine.driver.pool import filter_allowlisted_cookies
+
+    policy = UrlPolicy(allowed_hosts=("trendlyne.com",), allow_subdomains=True)
+    raw = [
+        {"name": "session", "value": "x", "domain": ".trendlyne.com"},
+        {"name": "csrf", "value": "y", "domain": "trendlyne.com"},
+        {"name": "sub", "value": "z", "domain": "data.trendlyne.com"},
+        {"name": "evil1", "value": "e", "domain": "trendlyne.com.evil.com"},
+        {"name": "evil2", "value": "e", "domain": "nottrendlyne.com"},
+        {"name": "other", "value": "o", "domain": "google.com"},
+    ]
+    scoped = filter_allowlisted_cookies(raw, policy)  # type: ignore[arg-type]
+    assert [c["name"] for c in scoped] == ["session", "csrf", "sub"]
+    cfg = CdpAttachConfig(
+        cdp_endpoint="http://127.0.0.1:9222",
+        profile_marker="dedicated",
+        url_policy=policy,
+    )
+    assert cfg.copy_allowlisted_cookies is False

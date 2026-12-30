@@ -33,6 +33,13 @@ Verify the full test suite (ruff, mypy strict, pytest + headless Chromium mock E
 powershell -ExecutionPolicy Bypass -File .\.agents\skills\autonomous-verification-loop\scripts\verify.ps1
 ```
 
+Optional Gemini LLM proposer setup (used only with `--use-gemini` at compile/heal time; replay remains 0 LLM tokens):
+
+```powershell
+Copy-Item .env.example .env
+# Open .env locally and replace the placeholder with your real GEMINI_API_KEY
+```
+
 ---
 
 ## Onboarding Any New Web Application (`tool-engine` CLI)
