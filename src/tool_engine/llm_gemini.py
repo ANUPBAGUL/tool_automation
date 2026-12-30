@@ -28,7 +28,7 @@ from tool_engine.contracts import ErrorCode, NonEmptyStr, SkillResult
 from tool_engine.discovery.models import DemoBundle
 from tool_engine.security import UrlPolicy, redact_text, validate_outbound_url
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_GEMINI_ENV_VAR = "GEMINI_API_KEY"
 _GEMINI_HOST = "generativelanguage.googleapis.com"
 _GEMINI_POLICY = UrlPolicy(

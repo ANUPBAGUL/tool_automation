@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
@@ -140,9 +141,11 @@ class OpenCodeClient:
         config: OpenCodeConfig | None = None,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
+        session_id: str | None = None,
     ) -> None:
         self.config = config or OpenCodeConfig()
         self._transport = transport
+        self._session_id = session_id or uuid.uuid4().hex
 
     def _read_api_key(self) -> str | None:
         raw = os.environ.get(self.config.api_key_env, "").strip()
@@ -223,6 +226,7 @@ class OpenCodeClient:
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
+            "x-opencode-session": self._session_id,
         }
 
         try:

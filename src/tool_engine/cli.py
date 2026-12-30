@@ -251,6 +251,7 @@ async def _run_discover(args: argparse.Namespace) -> int:
         max_llm_calls=args.max_llm_calls,
         max_tokens=args.max_tokens,
         wall_clock_timeout_s=args.timeout_s,
+        per_action_timeout_s=args.per_action_timeout_s,
     )
 
     if cfg.auth_mode == "byo_cdp":
@@ -678,6 +679,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_disc.add_argument("--max-llm-calls", type=int, default=6, help="Max planner LLM calls.")
     p_disc.add_argument("--max-tokens", type=int, default=4000, help="Max planner tokens.")
     p_disc.add_argument("--timeout-s", type=float, default=60.0, help="Wall-clock timeout (s).")
+    p_disc.add_argument(
+        "--per-action-timeout-s",
+        type=float,
+        default=20.0,
+        help="Per-action/navigation timeout in seconds (default: 20.0).",
+    )
     p_disc.add_argument(
         "--llm",
         choices=("none", "gemini", "opencode"),
