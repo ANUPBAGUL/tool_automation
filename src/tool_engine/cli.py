@@ -265,6 +265,7 @@ async def _run_discover(args: argparse.Namespace) -> int:
             copy_allowlisted_cookies=cfg.copy_allowlisted_cookies,
         )
         cdp_provider = ByoBrowserCdpProvider(cdp_cfg)
+        checkpoint_path = Path(args.state_file) if args.state_file else None
         async with cdp_provider.acquire(timeout_ms=20_000) as session:
             driver = PlaywrightExplorerDriver(session, start_url=start_url)
             report = await run_gap_explorer(
@@ -274,6 +275,7 @@ async def _run_discover(args: argparse.Namespace) -> int:
                 driver=driver,
                 budget=budget,
                 planner=planner,
+                checkpoint_path=checkpoint_path,
             )
             net_templates = sorted(
                 {
@@ -283,6 +285,7 @@ async def _run_discover(args: argparse.Namespace) -> int:
             )
     else:
         headless_provider = HeadlessPlaywrightSessionProvider()
+        checkpoint_path = Path(args.state_file) if args.state_file else None
         async with headless_provider.acquire(cfg.url_policy, timeout_ms=20_000) as session:
             driver = PlaywrightExplorerDriver(session, start_url=start_url)
             report = await run_gap_explorer(
@@ -292,6 +295,7 @@ async def _run_discover(args: argparse.Namespace) -> int:
                 driver=driver,
                 budget=budget,
                 planner=planner,
+                checkpoint_path=checkpoint_path,
             )
             net_templates = sorted(
                 {
@@ -681,6 +685,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional LLM gap planner (reads API key from env/.env).",
     )
     p_disc.add_argument("--output", default=None, help="Optional path to save DiscoveryMap report.")
+    p_disc.add_argument(
+        "--state-file",
+        default=None,
+        help="Optional checkpoint JSON file to save after every step and resume on rerun.",
+    )
     p_disc.set_defaults(func=_cmd_discover)
 
     p_comp = sub.add_parser("compile", help="Diff demo bundles -> emit -> AST lint -> publish.")

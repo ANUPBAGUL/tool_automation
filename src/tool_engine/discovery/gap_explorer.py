@@ -17,11 +17,16 @@ State machine transitions::
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import random
 import re
+import tempfile
 import time
 import unicodedata
+from contextlib import suppress
+from pathlib import Path
 from typing import Literal, Protocol, TypedDict
 from urllib.parse import urljoin
 
@@ -335,6 +340,64 @@ def _check_action_safety(
     return True, action_class, None, None
 
 
+_MAX_CHECKPOINT_BYTES = 10 * 1024 * 1024
+
+
+class ExplorerCheckpoint(_ExplorerModel):
+    """Persisted graph state enabling incremental resume across stopped discovery runs."""
+
+    app_id: NonEmptyStr
+    states: dict[str, dict[str, object]] = Field(default_factory=dict)
+    edges: dict[str, dict[str, object]] = Field(default_factory=dict)
+    edge_visits: dict[str, int] = Field(default_factory=dict)
+    blocked_actions: list[dict[str, object]] = Field(default_factory=list)
+    visited_routes: list[str] = Field(default_factory=list)
+    attempted_by_state: dict[str, list[str]] = Field(default_factory=dict)
+    total_steps_lifetime: int = Field(default=0, ge=0)
+    total_tokens_lifetime: int = Field(default=0, ge=0)
+    total_llm_calls_lifetime: int = Field(default=0, ge=0)
+
+
+def save_explorer_checkpoint(checkpoint: ExplorerCheckpoint, path: Path) -> None:
+    """Atomically write ``checkpoint`` JSON (refuses symlinks)."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing to overwrite symlink checkpoint '{path}'")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = checkpoint.model_dump_json(indent=2).encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=".ckpt-", suffix=".tmp", dir=path.parent)
+    try:
+        try:
+            handle = os.fdopen(fd, "wb")
+        except BaseException:
+            with suppress(OSError):
+                os.close(fd)
+            raise
+        with handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+def load_explorer_checkpoint(path: Path, *, expected_app_id: str | None = None) -> ExplorerCheckpoint:
+    """Load and validate an ``ExplorerCheckpoint`` JSON file (symlink & size guarded)."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Checkpoint must be a regular non-symlink file: '{path}'")
+    size = path.stat().st_size
+    if size > _MAX_CHECKPOINT_BYTES:
+        raise ValueError(f"Checkpoint exceeds size limit ({size} > {_MAX_CHECKPOINT_BYTES})")
+    ckpt = ExplorerCheckpoint.model_validate_json(path.read_bytes())
+    if expected_app_id is not None and ckpt.app_id != expected_app_id:
+        raise ValueError(
+            f"Checkpoint app_id '{ckpt.app_id}' does not match expected '{expected_app_id}'"
+        )
+    return ckpt
+
+
 def _build_discovery_map(
     *,
     app_id: str,
@@ -346,7 +409,10 @@ def _build_discovery_map(
     nodes: dict[str, CanonicalStateNode] = {}
     for state_hash, rec in state["states"].items():
         controls: list[ControlSummary] = [
-            ControlSummary.model_validate(raw_ctrl) for raw_ctrl in rec["controls"].values()
+            ControlSummary.model_validate_json(json.dumps(raw_ctrl))
+            if isinstance(raw_ctrl, dict)
+            else ControlSummary.model_validate(raw_ctrl)
+            for raw_ctrl in rec["controls"].values()
         ]
         nodes[state_hash] = CanonicalStateNode(
             structural_hash=state_hash,
@@ -396,8 +462,9 @@ async def run_gap_explorer(
     planner: GapPlanner | None = None,
     map_version: str = "1.0.0",
     manual_stop: asyncio.Event | None = None,
+    checkpoint_path: Path | None = None,
 ) -> GapExplorationReport:
-    """Execute bounded LangGraph gap discovery and return a ``DiscoveryMap`` report."""
+    """Execute bounded LangGraph gap discovery with optional per-step checkpoint/resume."""
     if not app_id.strip():
         raise ValueError("app_id must not be blank")
     if not goal.strip():
@@ -408,6 +475,44 @@ async def run_gap_explorer(
     cfg = budget or ExplorerBudget()
     deadline = time.monotonic() + cfg.wall_clock_timeout_s
     max_total_cycles = max(64, cfg.max_steps * 6 + cfg.saturation_cycles * 4 + 32)
+
+    loaded_ckpt: ExplorerCheckpoint | None = None
+    if checkpoint_path is not None and checkpoint_path.exists():
+        loaded_ckpt = load_explorer_checkpoint(checkpoint_path, expected_app_id=app_id)
+    base_steps = loaded_ckpt.total_steps_lifetime if loaded_ckpt else 0
+    base_tokens = loaded_ckpt.total_tokens_lifetime if loaded_ckpt else 0
+    base_llm_calls = loaded_ckpt.total_llm_calls_lifetime if loaded_ckpt else 0
+
+    def _persist(
+        *,
+        states: dict[str, _StateRecord],
+        edges: dict[str, _EdgeRecord],
+        edge_visits: dict[str, int],
+        blocked_actions: list[dict[str, object]],
+        visited_routes: list[str],
+        attempted_by_state: dict[str, list[str]],
+        steps_taken: int,
+        tokens_used: int,
+        llm_calls: int,
+    ) -> None:
+        if checkpoint_path is None:
+            return
+        ckpt = ExplorerCheckpoint(
+            app_id=app_id,
+            states={k: dict(v) for k, v in states.items()},
+            edges={k: dict(v) for k, v in edges.items()},
+            edge_visits=dict(edge_visits),
+            blocked_actions=list(blocked_actions),
+            visited_routes=list(visited_routes),
+            attempted_by_state={k: list(v) for k, v in attempted_by_state.items()},
+            total_steps_lifetime=base_steps + steps_taken,
+            total_tokens_lifetime=base_tokens + tokens_used,
+            total_llm_calls_lifetime=base_llm_calls + llm_calls,
+        )
+        try:
+            save_explorer_checkpoint(ckpt, checkpoint_path)
+        except OSError as exc:
+            logger.warning("Failed to save explorer checkpoint: %s", type(exc).__name__)
 
     def _register_observation(
         obs: PageObservation,
@@ -1082,6 +1187,17 @@ async def run_gap_explorer(
             "blocked": False,
         }
         new_depth = state["current_depth"] + (1 if changed else 0)
+        _persist(
+            states=new_states,
+            edges=new_edges,
+            edge_visits=new_edge_visits,
+            blocked_actions=new_blocked,
+            visited_routes=new_routes,
+            attempted_by_state=new_attempted,
+            steps_taken=state["steps_taken"],
+            tokens_used=state["tokens_used"],
+            llm_calls=state["llm_calls"],
+        )
         return {
             "phase": "observe",
             "current_obs": next_obs.model_dump(),
@@ -1157,12 +1273,18 @@ async def run_gap_explorer(
         "consecutive_errors": 0,
         "rate_limit_retries": 0,
         "cycles_without_novelty": 0,
-        "states": {},
-        "edges": {},
-        "edge_visits": {},
-        "blocked_actions": [],
-        "visited_routes": [],
-        "attempted_by_state": {},
+        "states": (
+            {k: dict(v) for k, v in loaded_ckpt.states.items()} if loaded_ckpt else {}  # type: ignore[misc]
+        ),
+        "edges": (
+            {k: dict(v) for k, v in loaded_ckpt.edges.items()} if loaded_ckpt else {}  # type: ignore[misc]
+        ),
+        "edge_visits": dict(loaded_ckpt.edge_visits) if loaded_ckpt else {},
+        "blocked_actions": list(loaded_ckpt.blocked_actions) if loaded_ckpt else [],
+        "visited_routes": list(loaded_ckpt.visited_routes) if loaded_ckpt else [],
+        "attempted_by_state": (
+            {k: list(v) for k, v in loaded_ckpt.attempted_by_state.items()} if loaded_ckpt else {}
+        ),
         "safety_blocked": False,
         "safety_reason_code": None,
         "safety_detail": None,
@@ -1178,6 +1300,17 @@ async def run_gap_explorer(
         config={"recursion_limit": recursion_limit},
     )
     final_state: _ExplorerGraphState = final_raw  # type: ignore[assignment]
+    _persist(
+        states=final_state["states"],
+        edges=final_state["edges"],
+        edge_visits=final_state["edge_visits"],
+        blocked_actions=final_state["blocked_actions"],
+        visited_routes=final_state["visited_routes"],
+        attempted_by_state=final_state["attempted_by_state"],
+        steps_taken=final_state["steps_taken"],
+        tokens_used=final_state["tokens_used"],
+        llm_calls=final_state["llm_calls"],
+    )
 
     stop_reason: DiscoveryStopReason = (
         final_state["stop_reason"]  # type: ignore[assignment]
@@ -1198,7 +1331,10 @@ async def run_gap_explorer(
         else None
     )
     blocked = tuple(
-        BlockedActionAudit.model_validate(item) for item in final_state["blocked_actions"]
+        BlockedActionAudit.model_validate_json(json.dumps(item))
+        if isinstance(item, dict)
+        else BlockedActionAudit.model_validate(item)
+        for item in final_state["blocked_actions"]
     )
 
     return GapExplorationReport(
@@ -1217,6 +1353,7 @@ __all__ = [
     "ActionOutcome",
     "BlockedActionAudit",
     "ExplorerBudget",
+    "ExplorerCheckpoint",
     "ExplorerDriver",
     "GapExplorationReport",
     "GapPlanner",
@@ -1224,5 +1361,7 @@ __all__ = [
     "PageObservation",
     "PlannerProposal",
     "fence_untrusted_text",
+    "load_explorer_checkpoint",
     "run_gap_explorer",
+    "save_explorer_checkpoint",
 ]

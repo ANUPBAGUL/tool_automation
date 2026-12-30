@@ -589,3 +589,60 @@ async def test_playwright_explorer_driver_discovers_mock_app_safely() -> None:
         ev.url_template == "/company/{param_1}/" and ev.status_code == 200
         for ev in driver.captured_network_events
     )
+
+
+@pytest.mark.asyncio
+async def test_gap_explorer_resumes_from_checkpoint_without_repeating_edges(tmp_path: object) -> None:
+    from pathlib import Path
+
+    ckpt_path = Path(str(tmp_path)) / "state.json"
+    tab_a = ObservedAction(control_id="tab_a", label="Ratios", role="tab", locator=_loc("Ratios"))
+    tab_b = ObservedAction(control_id="tab_b", label="Peers", role="tab", locator=_loc("Peers"))
+    home = PageObservation(
+        url="http://127.0.0.1/company/TCS/",
+        structural_hash="h_home",
+        actions=(tab_a, tab_b),
+    )
+    page_a = PageObservation(
+        url="http://127.0.0.1/company/TCS/ratios",
+        structural_hash="h_ratios",
+        actions=(),
+    )
+    page_b = PageObservation(
+        url="http://127.0.0.1/company/TCS/peers",
+        structural_hash="h_peers",
+        actions=(),
+    )
+    transitions = {
+        ("h_home", "tab_a"): ActionOutcome(error_code=ErrorCode.OK, observation=page_a),
+        ("h_home", "tab_b"): ActionOutcome(error_code=ErrorCode.OK, observation=page_b),
+    }
+    pages = {"h_home": home, "h_ratios": page_a, "h_peers": page_b}
+
+    # Run 1 stops after 1 step and saves checkpoint
+    d1 = _GraphDriver(pages=pages, transitions=transitions, start_state="h_home")
+    r1 = await run_gap_explorer(
+        app_id="trendlyne_test",
+        goal="Discover tabs",
+        url_policy=_policy(),
+        driver=d1,
+        budget=ExplorerBudget(max_steps=1, max_depth=2, max_edge_visits=1),
+        checkpoint_path=ckpt_path,
+    )
+    assert r1.stop_reason == "STEP_BUDGET"
+    assert d1.executed == [("h_home", "tab_a")]
+    assert ckpt_path.is_file()
+
+    # Run 2 resumes from checkpoint, skips tab_a, and immediately explores tab_b
+    d2 = _GraphDriver(pages=pages, transitions=transitions, start_state="h_home")
+    r2 = await run_gap_explorer(
+        app_id="trendlyne_test",
+        goal="Discover tabs",
+        url_policy=_policy(),
+        driver=d2,
+        budget=ExplorerBudget(max_steps=2, max_depth=2, max_edge_visits=1),
+        checkpoint_path=ckpt_path,
+    )
+    assert ("h_home", "tab_a") not in d2.executed
+    assert ("h_home", "tab_b") in d2.executed
+    assert set(r2.discovery_map.states) == {"h_home", "h_ratios", "h_peers"}
