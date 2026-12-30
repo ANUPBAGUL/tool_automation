@@ -223,6 +223,111 @@ def _cmd_record(args: argparse.Namespace) -> int:
         return 2
 
 
+async def _run_discover(args: argparse.Namespace) -> int:
+    from tool_engine.discovery.browser_driver import PlaywrightExplorerDriver
+    from tool_engine.discovery.gap_explorer import ExplorerBudget, GapPlanner, run_gap_explorer
+    from tool_engine.driver.pool import ByoBrowserCdpProvider, CdpAttachConfig
+    from tool_engine.driver.session import HeadlessPlaywrightSessionProvider
+
+    cfg = _load_target_config(Path(args.config))
+    start_url = args.url or cfg.base_url
+    llm_choice: str = args.llm or "none"
+    planner: GapPlanner | None = None
+    if llm_choice == "gemini":
+        from tool_engine.llm_gemini import GeminiProposalAdapter, load_dotenv_safe
+
+        load_dotenv_safe()
+        planner = GeminiProposalAdapter()  # type: ignore[assignment]
+    elif llm_choice == "opencode":
+        from tool_engine.llm_gemini import load_dotenv_safe
+        from tool_engine.llm_opencode import OpenCodeProposalAdapter
+
+        load_dotenv_safe()
+        planner = OpenCodeProposalAdapter()  # type: ignore[assignment]
+
+    budget = ExplorerBudget(
+        max_steps=args.max_steps,
+        max_depth=args.max_depth,
+        max_llm_calls=args.max_llm_calls,
+        max_tokens=args.max_tokens,
+        wall_clock_timeout_s=args.timeout_s,
+    )
+
+    if cfg.auth_mode == "byo_cdp":
+        if not cfg.cdp_endpoint or not cfg.cdp_profile_marker:
+            raise ValueError(
+                "auth_mode='byo_cdp' requires cdp_endpoint and cdp_profile_marker in target.json"
+            )
+        cdp_cfg = CdpAttachConfig(
+            cdp_endpoint=cfg.cdp_endpoint,
+            profile_marker=cfg.cdp_profile_marker,
+            url_policy=cfg.url_policy,
+            copy_allowlisted_cookies=cfg.copy_allowlisted_cookies,
+        )
+        cdp_provider = ByoBrowserCdpProvider(cdp_cfg)
+        async with cdp_provider.acquire(timeout_ms=20_000) as session:
+            driver = PlaywrightExplorerDriver(session, start_url=start_url)
+            report = await run_gap_explorer(
+                app_id=cfg.app_id,
+                goal=args.goal,
+                url_policy=cfg.url_policy,
+                driver=driver,
+                budget=budget,
+                planner=planner,
+            )
+            net_templates = sorted(
+                {
+                    f"{e.method} {e.status_code} {e.url_template}"
+                    for e in driver.captured_network_events
+                }
+            )
+    else:
+        headless_provider = HeadlessPlaywrightSessionProvider()
+        async with headless_provider.acquire(cfg.url_policy, timeout_ms=20_000) as session:
+            driver = PlaywrightExplorerDriver(session, start_url=start_url)
+            report = await run_gap_explorer(
+                app_id=cfg.app_id,
+                goal=args.goal,
+                url_policy=cfg.url_policy,
+                driver=driver,
+                budget=budget,
+                planner=planner,
+            )
+            net_templates = sorted(
+                {
+                    f"{e.method} {e.status_code} {e.url_template}"
+                    for e in driver.captured_network_events
+                }
+            )
+
+    summary = {
+        "stop_reason": report.stop_reason,
+        "last_error_code": report.last_error_code.value if report.last_error_code else None,
+        "steps_taken": report.steps_taken,
+        "tokens_used": report.tokens_used,
+        "llm_calls": report.llm_calls,
+        "states_discovered": len(report.discovery_map.states),
+        "visited_routes": list(report.visited_routes),
+        "blocked_actions": len(report.blocked_actions),
+        "network_templates": net_templates[:40],
+    }
+    if args.output is not None:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        summary["saved_report"] = str(out_path)
+    print(_dump_json(summary))
+    return 0
+
+
+def _cmd_discover(args: argparse.Namespace) -> int:
+    try:
+        return asyncio.run(_run_discover(args))
+    except (ValueError, ValidationError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
 def _cmd_compile(args: argparse.Namespace) -> int:
     from tool_engine.compiler.ast_guard import validate_skill_source
     from tool_engine.compiler.canary import apply_canary_verdict, run_canary_gate
@@ -551,6 +656,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--confirmation", default=None, help="Optional DemoConfirmation JSON path.")
     p_rec.add_argument("--step-timeout-ms", type=int, default=8000, help="Per-step timeout (ms).")
     p_rec.set_defaults(func=_cmd_record)
+
+    p_disc = sub.add_parser("discover", help="Autonomously map features from a start URL.")
+    p_disc.add_argument("--config", required=True, help="Path to target.json.")
+    p_disc.add_argument("--url", default=None, help="Override start URL (default: base_url).")
+    p_disc.add_argument(
+        "--goal",
+        default="Discover read-only screens, filters, and API endpoints.",
+        help="Exploration goal.",
+    )
+    p_disc.add_argument(
+        "--max-steps", type=int, default=6, help="Max logical actions (default: 6)."
+    )
+    p_disc.add_argument(
+        "--max-depth", type=int, default=2, help="Max navigation depth (default: 2)."
+    )
+    p_disc.add_argument("--max-llm-calls", type=int, default=6, help="Max planner LLM calls.")
+    p_disc.add_argument("--max-tokens", type=int, default=4000, help="Max planner tokens.")
+    p_disc.add_argument("--timeout-s", type=float, default=60.0, help="Wall-clock timeout (s).")
+    p_disc.add_argument(
+        "--llm",
+        choices=("none", "gemini", "opencode"),
+        default="none",
+        help="Optional LLM gap planner (reads API key from env/.env).",
+    )
+    p_disc.add_argument("--output", default=None, help="Optional path to save DiscoveryMap report.")
+    p_disc.set_defaults(func=_cmd_discover)
 
     p_comp = sub.add_parser("compile", help="Diff demo bundles -> emit -> AST lint -> publish.")
     p_comp.add_argument("bundles", nargs="+", help="One or more DemoBundle JSON files.")

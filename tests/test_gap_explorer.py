@@ -557,3 +557,35 @@ async def test_adversarial_edge_cases_regression() -> None:
     )
     assert slow_report.stop_reason == "STEP_BUDGET"
     assert slow_report.last_error_code == ErrorCode.TIMEOUT
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_playwright_explorer_driver_discovers_mock_app_safely() -> None:
+    from tests.mock_app.server import running_mock_server
+    from tool_engine.discovery.browser_driver import PlaywrightExplorerDriver
+    from tool_engine.driver.session import HeadlessPlaywrightSessionProvider
+
+    with running_mock_server() as base_url:
+        provider = HeadlessPlaywrightSessionProvider()
+        async with provider.acquire(_policy(), timeout_ms=10_000) as session:
+            driver = PlaywrightExplorerDriver(
+                session,
+                start_url=f"{base_url}/company/TCS/",
+                max_controls=20,
+            )
+            report = await run_gap_explorer(
+                app_id="mock_screener",
+                goal="Discover company screen controls and APIs",
+                url_policy=_policy(),
+                driver=driver,
+                budget=ExplorerBudget(max_steps=3, max_depth=1, wall_clock_timeout_s=20.0),
+            )
+    assert len(report.discovery_map.states) >= 1
+    assert report.tokens_used == 0
+    assert "/company/{param_1}/" in report.visited_routes
+    assert driver.captured_network_events
+    assert any(
+        ev.url_template == "/company/{param_1}/" and ev.status_code == 200
+        for ev in driver.captured_network_events
+    )
