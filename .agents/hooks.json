@@ -1,0 +1,11 @@
+{
+  "verify-on-stop": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\hooks\\stop-verify.ps1",
+        "timeout": 120
+      }
+    ]
+  }
+}

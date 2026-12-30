@@ -1,0 +1,82 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tool-engine"
+version = "0.1.0"
+description = "Autonomous Tool-Discovery & Zero-Token Skill Engine (Hands & Eyes core)."
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.7,<3",
+]
+
+[project.optional-dependencies]
+driver = [
+    "playwright>=1.48",
+]
+discovery = [
+    "langgraph>=1.0,<2",
+]
+connectors = [
+    "fastapi>=0.115",
+    "fastmcp>=4.0,<5",
+    "fastmcp-tasks>=4.0,<5",
+    "jsonschema>=4.20",
+]
+mock = [
+    "fastapi>=0.115",
+    "httpx>=0.27",
+    "uvicorn>=0.30",
+]
+dev = [
+    "fastapi>=0.115",
+    "httpx>=0.27",
+    "mypy>=1.11",
+    "playwright>=1.48",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+    "uvicorn>=0.30",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tool_engine"]
+
+[project.scripts]
+tool-engine = "tool_engine.cli:main"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "BLE"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["tool_engine", "tests"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["tool_engine"]
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[[tool.mypy.overrides]]
+module = ["jsonschema", "jsonschema.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "e2e: headless Playwright tests against local mock target app",
+]

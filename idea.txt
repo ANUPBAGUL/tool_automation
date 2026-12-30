@@ -1,0 +1,119 @@
+# Autonomous Tool-Discovery & Zero-Token Skill Engine (2027 Architecture Plan)
+
+## 1. Executive Summary & Scope
+
+This project is a **tool-discovery and mastery framework**. Its sole purpose is to autonomously explore external software—starting with structured web applications (e.g., Screener, Trendlyne) and expanding to desktop software (e.g., Photoshop)—learn how every control works, and compile those interactions into **zero-token, deterministic plugins**.
+
+**Strict Scope Boundary:**
+
+* **In Scope (Hands & Eyes):** Discovering UI states, mapping read primitives (data extraction) and write primitives (actions), compiling verified atomic skills into code, and exposing them via standard connectors.
+* **Out of Scope (Strategy & Business Logic):** High-level decision-making, financial analysis, or creative design. External "strategist" systems consume the compiled plugins without ever knowing how the underlying UI works.
+
+**Core Thesis:** Using an LLM to click buttons on every run is too slow, brittle, and expensive. The industry standard heading into 2027 is **"code over clicks"**—using AI reasoning *once* to explore and write deterministic code, then running that code at zero token cost.
+
+---
+
+## 2. System Architecture
+
+The framework is divided into four decoupled layers.
+
+### Layer 1: Perception & Action Drivers (The Senses)
+
+The system follows the 2027 consensus: **"structure where it exists, pixels where it does not"**.
+
+* **Web Driver (Phase 1):** Reads the DOM, Accessibility Tree, and background network traffic (XHR/Fetch) via Playwright. Structured perception is faster, cheaper, and far easier to debug than raw screenshots.
+* **Desktop Driver (Phase 3):** Uses OS Accessibility APIs combined with screenshot grounding models (for canvas-heavy apps like Photoshop where no DOM exists) inside isolated virtual machines.
+
+### Layer 2: The Curiosity & Discovery Engine (The Learner)
+
+When dropped into a new application, the engine runs an autonomous exploration loop until the tool is fully mapped:
+
+1. **State Graph (Fog of War):** Tracks every unique URL, DOM state, modal, and menu visited. Unvisited interactive elements receive high novelty scores.
+2. **Prediction Error:** Before interacting with a control, the agent predicts the outcome. If the actual UI change contradicts the prediction, the agent flags the surprise, analyzes the cause, and updates its model of the app.
+3. **Auto-Curriculum:** Generates atomic micro-quests (*"Search a ticker and verify the P/E table loads"*, *"Apply a filter and check if the URL or DOM updates"*).
+4. **Maturity Stop-Condition:** Discovery automatically halts when three thresholds are met:
+* **State Saturation:** Zero new screens or controls discovered over the last $N$ cycles.
+* **Zero Surprise:** Prediction accuracy on known controls reaches ~100%.
+* **Compilation Complete:** All discovered atomic actions have passed automated replay tests.
+
+
+
+### Layer 3: Distillation & The 4-Tier Execution Cascade (The Reflexes)
+
+An offline **"Sleep Cycle"** processes raw exploration logs, prunes dead ends, parameterizes hardcoded inputs (e.g., turning `"TCS"` into `ticker: str`), and compiles each skill into the fastest possible tier:
+
+| Tier | Execution Method | Token Cost | Latency | When It Runs |
+| --- | --- | --- | --- | --- |
+| **Tier 0** | Direct HTTP API (`httpx`) via sniffed XHR/Fetch calls | **0** | ~50–200 ms | Default whenever a UI action maps to a clean backend JSON endpoint. |
+| **Tier 1** | Compiled Playwright / OS script | **0** | ~0.5–2 s | Default for UI-only workflows (filtering, exporting, canvas actions). |
+| **Tier 2** | DOM / Accessibility Tree LLM reasoning | Low | ~2–4 s | Discovery phase and self-healing when Tier 0/1 assertions fail. |
+| **Tier 3** | Vision-Language Model (VLM) grounding | High | ~3–6 s | Fallback only for non-standard/canvas UIs (e.g., Photoshop). |
+
+**Self-Healing Circuit Breaker:** Every compiled skill includes pre-condition checks and post-action Pydantic schema assertions. If a website redesigns a button and Tier 1 fails, the circuit breaker wakes Tier 2/3, patches *only* the broken selector, re-verifies the skill, and hot-swaps the code back into the zero-token registry.
+
+### Layer 4: The Connector Layer (The Nervous System)
+
+A mature organism exports a **Capability Manifest** (typed inputs, outputs, preconditions, and latency profiles). The Connector Layer auto-generates three interfaces from that single manifest:
+
+1. **MCP Server (Primary AI Interface):** Built to the **MCP `2026-07-28` specification** (stateless JSON-RPC over Streamable HTTP, mandatory `server/discover` capability discovery, structured tool outputs, and read-only/destructive tool annotations). Long-running skills use the official **MCP Tasks** extension for async polling.
+2. **REST / OpenAPI (FastAPI):** For standard microservices, webhooks, and workflow tools.
+3. **Typed Python SDK:** For zero-overhead local imports (`from organism.screener import get_ratios`).
+
+**Hidden Operational Logic:** The connector manages warm browser/app session pools, handles **State Routing** (automatically navigating to the required prerequisite screen before executing a skill), and returns standardized error codes (`OK`, `AUTH_EXPIRED`, `RATE_LIMITED`, `UI_DRIFT_DETECTED`).
+
+---
+
+## 3. Recommended 2027 Tech Stack
+
+| Component | Recommended Tools (Open Source) | Why |
+| --- | --- | --- |
+| **Web Exploration** | **Playwright** + **Stagehand** (`observe`/`act`/`extract`) or **Browser Use** | Best-in-class hybrid DOM + code execution for web apps. |
+| **Desktop / VM Control** | **Agent S3** (Python) or **UI-TARS Desktop / Agent TARS** | Agent S3 leads open-source OSWorld benchmarks (72.6%); UI-TARS offers hybrid DOM+GUI and open grounding weights. |
+| **Sandboxing** | **Docker** (web) / **Cua** (desktop VMs) | Isolates untrusted UIs and prevents curious agents from damaging the host OS. |
+| **State & Contracts** | **LangGraph** + **Pydantic** | Durable state-graph checkpointing and strict I/O validation for every skill. |
+| **Connectors** | **FastMCP** (MCP `2026-07-28` spec) + **FastAPI** | Native compatibility with every major 2027 agent host and standard web stack. |
+
+---
+
+## 4. The Honest Engineering Reality (Constraints & Risks)
+
+To build this without hitting dead ends, anyone reading this plan needs to understand five hard realities:
+
+1. **"Zero-Token" Is True for Execution, Not Maintenance:** Repeat runs cost 0 tokens, *until* the target app changes its DOM, API headers, or layout. You must budget a small ongoing token allowance for the self-healing loop.
+2. **Anti-Bot & Auth Walls Are the #1 Bottleneck:** Financial sites (Screener, Trendlyne) use Cloudflare, rate limits, and session timeouts. A curious agent clicking rapidly will get IP-banned. You must enforce strict rate-limiting, human-like pacing, and manual credential/cookie vaults (never let the agent "discover" login or payment flows autonomously).
+3. **Photoshop Is a Completely Different Beast:** Web apps have DOMs and XHR APIs. Photoshop is a pixel canvas. For Photoshop, true zero-token mastery should target **Photoshop's UXP / ExtendScript API** (having the agent discover and compile *scripts* that control Photoshop) rather than relying on fragile mouse-coordinate replay.
+4. **Prompt Injection via UI:** A curious agent reading arbitrary web pages can encounter malicious text designed to hijack its instructions. Discovery must run in a read-only sandbox with a hard-coded blocklist (`delete`, `submit`, `pay`, `upgrade`, `logout`) and mandatory human approval gates for state-mutating actions.
+5. **Discovery Cost vs. ROI:** Letting an agent wander a massive site blindly burns tokens fast. You must bound curiosity with a **Domain Scope** (e.g., *"Only explore `/company/*` and `/screens/*`; ignore forums and billing"*).
+
+---
+
+## 5. Phased Implementation Roadmap (12 Weeks)
+
+### Phase 1: Web Discovery Core (Weeks 1–4)
+
+* **Target:** One structured web app (e.g., Screener.in, read-only public pages first).
+* **Deliverables:**
+* Sandboxed Playwright runner with network (XHR/Fetch) interceptor.
+* Curiosity State Graph (LangGraph) with novelty scoring, domain allowlist, and destructive-action blocklist.
+* Maturity stop-condition that halts exploration and outputs a raw Discovery Map.
+
+
+
+### Phase 2: The Compiler & MCP Connector (Weeks 5–8)
+
+* **Target:** Zero-token replay + external consumption.
+* **Deliverables:**
+* Offline "Sleep Cycle" compiler that converts raw traces into parameterized Tier 0 (`httpx`) and Tier 1 (`Playwright`) Python functions with Pydantic assertions.
+* Self-healing circuit breaker (Tier 2 fallback on assertion failure).
+* Auto-generated **MCP Server** (`2026-07-28` spec) and **FastAPI** connector with session pooling and State Routing.
+
+
+* **Success Metric:** An external script or AI agent calls `screener.get_company_ratios("INFY")` 50 times in a row with **0 LLM tokens used** and <2s latency.
+
+### Phase 3: Multi-Tool Generalization & Desktop Driver (Weeks 9–12)
+
+* **Target:** Add a second web tool (Trendlyne) to prove the boilerplate is truly generic, then introduce the Desktop Driver (Photoshop).
+* **Deliverables:**
+* Shared "Gene Pool" for common UI patterns (pagination, search bars, table extraction).
+* Desktop VM sandbox (**Cua** + **Agent S3** / **UI-TARS**) paired with Photoshop scripting hooks.
+* Standardized telemetry dashboard tracking token spend, skill confidence decay, and self-healing events.

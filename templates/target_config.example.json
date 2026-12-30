@@ -1,0 +1,16 @@
+{
+  "app_id": "example_portal",
+  "base_url": "https://example.com",
+  "url_policy": {
+    "allowed_hosts": ["example.com"],
+    "allow_subdomains": false,
+    "allow_http_localhost": false,
+    "max_redirects": 5,
+    "allowed_schemes": ["https"]
+  },
+  "auth_mode": "public",
+  "cdp_endpoint": null,
+  "cdp_profile_marker": null,
+  "rate_limit_min_delay_s": 1.0,
+  "notes": "For logged-in sites, set auth_mode='byo_cdp' with a dedicated local automation Chrome profile (never your daily browser)."
+}
